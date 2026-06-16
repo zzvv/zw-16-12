@@ -20,23 +20,28 @@ def dashboard(db: Session = Depends(get_db), current_user=Depends(get_current_us
     pending_outbound = db.query(OutboundOrder).filter(OutboundOrder.status == "pending").count()
     pending_pick = db.query(PickWave).filter(PickWave.status == "pending").count()
 
-    # Low stock - aggregate by SKU and compare with each SKU's own threshold
-    low_stock_subq = db.query(
+    # Low stock - start from SKU table, LEFT JOIN inventory aggregate
+    # SKUs without inventory records are treated as available_qty = 0
+    from sqlalchemy import and_, coalesce
+    inv_subq = db.query(
         Inventory.sku_id,
         func.sum(Inventory.available_qty).label("total_avail")
     ).group_by(Inventory.sku_id).subquery()
 
     low_stock_rows = db.query(
-        low_stock_subq.c.sku_id,
-        low_stock_subq.c.total_avail,
+        SKU.id.label("sku_id"),
+        coalesce(inv_subq.c.total_avail, 0).label("total_avail"),
         SKU.low_stock_threshold
-    ).join(
-        SKU, SKU.id == low_stock_subq.c.sku_id
+    ).outerjoin(
+        inv_subq, inv_subq.c.sku_id == SKU.id
     ).filter(
-        low_stock_subq.c.total_avail < SKU.low_stock_threshold,
-        SKU.is_active == True
+        and_(
+            SKU.is_active == True,
+            SKU.low_stock_threshold > 0,
+            coalesce(inv_subq.c.total_avail, 0) < SKU.low_stock_threshold
+        )
     ).order_by(
-        (SKU.low_stock_threshold - low_stock_subq.c.total_avail).desc()
+        (SKU.low_stock_threshold - coalesce(inv_subq.c.total_avail, 0)).desc()
     ).all()
 
     low_stock_count = len(low_stock_rows)

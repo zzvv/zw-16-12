@@ -103,29 +103,32 @@ def expiry_warning(db: Session = Depends(get_db), current_user=Depends(get_curre
 
 @router.get("/low-stock")
 def low_stock(threshold: Optional[int] = None, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
-    from sqlalchemy import func
-    low_stock_subq = db.query(
+    from sqlalchemy import func, and_, coalesce
+    inv_subq = db.query(
         Inventory.sku_id,
         func.sum(Inventory.available_qty).label("total_avail")
     ).group_by(Inventory.sku_id).subquery()
 
     q = db.query(
-        low_stock_subq.c.sku_id,
-        low_stock_subq.c.total_avail,
+        SKU.id.label("sku_id"),
+        coalesce(inv_subq.c.total_avail, 0).label("total_avail"),
         SKU.low_stock_threshold
-    ).join(
-        SKU, SKU.id == low_stock_subq.c.sku_id
+    ).outerjoin(
+        inv_subq, inv_subq.c.sku_id == SKU.id
     ).filter(
-        SKU.is_active == True
+        and_(
+            SKU.is_active == True,
+            SKU.low_stock_threshold > 0
+        )
     )
 
     if threshold is not None:
-        q = q.filter(low_stock_subq.c.total_avail < threshold)
+        q = q.filter(coalesce(inv_subq.c.total_avail, 0) < threshold)
     else:
-        q = q.filter(low_stock_subq.c.total_avail < SKU.low_stock_threshold)
+        q = q.filter(coalesce(inv_subq.c.total_avail, 0) < SKU.low_stock_threshold)
 
     rows = q.order_by(
-        (SKU.low_stock_threshold - low_stock_subq.c.total_avail).desc()
+        (SKU.low_stock_threshold - coalesce(inv_subq.c.total_avail, 0)).desc()
     ).all()
 
     return [
