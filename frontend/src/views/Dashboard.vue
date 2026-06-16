@@ -44,9 +44,19 @@
         <el-card>
           <template #header><span style="color: #f56c6c">低库存预警</span></template>
           <el-empty v-if="!data.low_stock.length" description="暂无低库存商品" />
-          <el-table v-else :data="data.low_stock" size="small">
+          <el-table v-else :data="data.low_stock" size="small" @row-click="handleLowStockClick" style="cursor: pointer">
             <el-table-column prop="sku.name" label="商品" />
-            <el-table-column prop="total_available" label="可用库存" />
+            <el-table-column prop="total_available" label="可用库存">
+              <template #default="{ row }">
+                <span :style="{ color: getStockColor(row) }">{{ row.total_available }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="threshold" label="预警阈值" width="90" />
+            <el-table-column prop="suggested_qty" label="建议采购" width="90">
+              <template #default="{ row }">
+                <el-tag type="danger" size="small">{{ row.suggested_qty }}{{ row.sku.unit }}</el-tag>
+              </template>
+            </el-table-column>
           </el-table>
         </el-card>
       </el-col>
@@ -56,8 +66,11 @@
 
 <script setup>
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import * as echarts from 'echarts'
 import request from '../api/request.js'
+
+const router = useRouter()
 
 const data = ref(null)
 const trendChart = ref()
@@ -119,6 +132,23 @@ function getZoneColor(rate) {
   if (rate > 90) return '#f56c6c'
   if (rate > 70) return '#e6a23c'
   return '#67c23a'
+}
+
+function getStockColor(row) {
+  const ratio = row.total_available / row.threshold
+  if (ratio < 0.3) return '#f56c6c'
+  if (ratio < 0.6) return '#e6a23c'
+  return '#f56c6c'
+}
+
+function handleLowStockClick(row) {
+  router.push({
+    path: '/inbound',
+    query: {
+      sku_id: row.sku_id,
+      suggested_qty: row.suggested_qty,
+    }
+  })
 }
 
 async function load() {

@@ -77,6 +77,7 @@ class SKUOut(BaseModel):
     weight_kg: Decimal
     shelf_life_days: int
     warning_days: int
+    low_stock_threshold: int
     is_active: bool
     created_at: datetime
 
@@ -93,6 +94,7 @@ class SKUCreate(BaseModel):
     weight_kg: Decimal = Decimal("0")
     shelf_life_days: int = 0
     warning_days: int = 7
+    low_stock_threshold: int = 10
 
 class SKUUpdate(BaseModel):
     name: Optional[str] = None
@@ -103,6 +105,7 @@ class SKUUpdate(BaseModel):
     weight_kg: Optional[Decimal] = None
     shelf_life_days: Optional[int] = None
     warning_days: Optional[int] = None
+    low_stock_threshold: Optional[int] = None
     is_active: Optional[bool] = None
 
 # Inventory

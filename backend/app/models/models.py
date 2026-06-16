@@ -75,6 +75,7 @@ class SKU(Base):
     weight_kg = Column(DECIMAL(10, 3), default=0)
     shelf_life_days = Column(Integer, default=0)
     warning_days = Column(Integer, default=7)
+    low_stock_threshold = Column(Integer, default=10)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, server_default=func.now())
 

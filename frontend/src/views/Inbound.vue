@@ -75,10 +75,14 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Plus } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import request from '../api/request.js'
+
+const route = useRoute()
+const router = useRouter()
 
 const loading = ref(false)
 const orders = ref([])
@@ -104,13 +108,27 @@ async function load() {
   loading.value = false
 }
 
+function clearQueryParams() {
+  if (route.query.sku_id) {
+    router.replace({ path: '/inbound', query: {} })
+  }
+}
+
 async function submit() {
   await request.post('/inbound', form.value)
   ElMessage.success('创建成功')
   dialogVisible.value = false
   form.value = { order_type: 'purchase', supplier: '', remark: '', items: [{ sku_id: '', expected_qty: 1 }] }
+  clearQueryParams()
   load()
 }
+
+watch(dialogVisible, (val) => {
+  if (!val) {
+    clearQueryParams()
+    form.value = { order_type: 'purchase', supplier: '', remark: '', items: [{ sku_id: '', expected_qty: 1 }] }
+  }
+})
 
 function openReceive(row) {
   currentOrder.value = row
@@ -133,6 +151,16 @@ onMounted(async () => {
   skuList.value = await request.get('/skus?limit=1000')
   areaList.value = await request.get('/warehouse/areas')
   load()
+
+  if (route.query.sku_id) {
+    const skuId = parseInt(route.query.sku_id)
+    const suggestedQty = parseInt(route.query.suggested_qty) || 1
+    const sku = skuList.value.find(s => s.id === skuId)
+    if (sku) {
+      form.value.items = [{ sku_id: skuId, expected_qty: suggestedQty }]
+      dialogVisible.value = true
+    }
+  }
 })
 </script>
 

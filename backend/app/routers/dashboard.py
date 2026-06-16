@@ -20,12 +20,25 @@ def dashboard(db: Session = Depends(get_db), current_user=Depends(get_current_us
     pending_outbound = db.query(OutboundOrder).filter(OutboundOrder.status == "pending").count()
     pending_pick = db.query(PickWave).filter(PickWave.status == "pending").count()
 
-    # Low stock
-    from sqlalchemy import and_
-    low_stock_rows = db.query(
+    # Low stock - aggregate by SKU and compare with each SKU's own threshold
+    low_stock_subq = db.query(
         Inventory.sku_id,
         func.sum(Inventory.available_qty).label("total_avail")
-    ).group_by(Inventory.sku_id).having(func.sum(Inventory.available_qty) < 10).all()
+    ).group_by(Inventory.sku_id).subquery()
+
+    low_stock_rows = db.query(
+        low_stock_subq.c.sku_id,
+        low_stock_subq.c.total_avail,
+        SKU.low_stock_threshold
+    ).join(
+        SKU, SKU.id == low_stock_subq.c.sku_id
+    ).filter(
+        low_stock_subq.c.total_avail < SKU.low_stock_threshold,
+        SKU.is_active == True
+    ).order_by(
+        (SKU.low_stock_threshold - low_stock_subq.c.total_avail).desc()
+    ).all()
+
     low_stock_count = len(low_stock_rows)
 
     # Expiring
@@ -90,6 +103,18 @@ def dashboard(db: Session = Depends(get_db), current_user=Depends(get_current_us
         Inventory.quantity > 0,
     ).order_by(Inventory.expiry_date.asc()).limit(5).all()
 
+    low_stock_data = []
+    for r in low_stock_rows:
+        sku = db.query(SKU).filter(SKU.id == r.sku_id).first()
+        suggested_qty = r.low_stock_threshold - int(r.total_avail)
+        low_stock_data.append({
+            "sku_id": r.sku_id,
+            "sku": sku,
+            "total_available": int(r.total_avail),
+            "threshold": r.low_stock_threshold,
+            "suggested_qty": suggested_qty if suggested_qty > 0 else 1,
+        })
+
     return {
         "stats": {
             "total_sku": total_sku,
@@ -104,5 +129,5 @@ def dashboard(db: Session = Depends(get_db), current_user=Depends(get_current_us
         "trends": trends,
         "zone_occupancy": zone_occupancy,
         "expiry_warning": expiry_items,
-        "low_stock": [],
+        "low_stock": low_stock_data,
     }
