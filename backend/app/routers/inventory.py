@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
+from sqlalchemy import func, and_
 from typing import List, Optional
 from datetime import datetime, timedelta
 from app.core.database import get_db
@@ -103,16 +104,14 @@ def expiry_warning(db: Session = Depends(get_db), current_user=Depends(get_curre
 
 @router.get("/low-stock")
 def low_stock(threshold: Optional[int] = None, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
-    from sqlalchemy import func, and_, coalesce
     inv_subq = db.query(
         Inventory.sku_id,
         func.sum(Inventory.available_qty).label("total_avail")
     ).group_by(Inventory.sku_id).subquery()
 
     q = db.query(
-        SKU.id.label("sku_id"),
-        coalesce(inv_subq.c.total_avail, 0).label("total_avail"),
-        SKU.low_stock_threshold
+        SKU,
+        func.coalesce(inv_subq.c.total_avail, 0).label("total_avail"),
     ).outerjoin(
         inv_subq, inv_subq.c.sku_id == SKU.id
     ).filter(
@@ -123,21 +122,23 @@ def low_stock(threshold: Optional[int] = None, db: Session = Depends(get_db), cu
     )
 
     if threshold is not None:
-        q = q.filter(coalesce(inv_subq.c.total_avail, 0) < threshold)
+        q = q.filter(func.coalesce(inv_subq.c.total_avail, 0) < threshold)
     else:
-        q = q.filter(coalesce(inv_subq.c.total_avail, 0) < SKU.low_stock_threshold)
+        q = q.filter(func.coalesce(inv_subq.c.total_avail, 0) < SKU.low_stock_threshold)
 
-    rows = q.order_by(
-        (SKU.low_stock_threshold - coalesce(inv_subq.c.total_avail, 0)).desc()
-    ).all()
+    q = q.order_by(
+        (SKU.low_stock_threshold - func.coalesce(inv_subq.c.total_avail, 0)).desc()
+    )
+
+    rows = q.all()
 
     return [
         {
-            "sku_id": r.sku_id,
-            "sku": db.query(SKU).filter(SKU.id == r.sku_id).first(),
-            "total_available": int(r.total_avail),
-            "threshold": r.low_stock_threshold,
-            "suggested_qty": max(r.low_stock_threshold - int(r.total_avail), 1),
+            "sku_id": sku_obj.id,
+            "sku": sku_obj,
+            "total_available": int(total_avail) if total_avail is not None else 0,
+            "threshold": sku_obj.low_stock_threshold,
+            "suggested_qty": max(sku_obj.low_stock_threshold - (int(total_avail) if total_avail is not None else 0), 1),
         }
-        for r in rows
+        for sku_obj, total_avail in rows
     ]

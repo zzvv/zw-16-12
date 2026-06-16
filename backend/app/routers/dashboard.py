@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
-from sqlalchemy import func
+from sqlalchemy import func, and_
 from app.core.database import get_db
 from app.models.models import (
     SKU, WarehouseArea, Inventory, InboundOrder, OutboundOrder,
@@ -22,28 +22,27 @@ def dashboard(db: Session = Depends(get_db), current_user=Depends(get_current_us
 
     # Low stock - start from SKU table, LEFT JOIN inventory aggregate
     # SKUs without inventory records are treated as available_qty = 0
-    from sqlalchemy import and_, coalesce
     inv_subq = db.query(
         Inventory.sku_id,
         func.sum(Inventory.available_qty).label("total_avail")
     ).group_by(Inventory.sku_id).subquery()
 
-    low_stock_rows = db.query(
-        SKU.id.label("sku_id"),
-        coalesce(inv_subq.c.total_avail, 0).label("total_avail"),
-        SKU.low_stock_threshold
+    low_stock_query = db.query(
+        SKU,
+        func.coalesce(inv_subq.c.total_avail, 0).label("total_avail"),
     ).outerjoin(
         inv_subq, inv_subq.c.sku_id == SKU.id
     ).filter(
         and_(
             SKU.is_active == True,
             SKU.low_stock_threshold > 0,
-            coalesce(inv_subq.c.total_avail, 0) < SKU.low_stock_threshold
+            func.coalesce(inv_subq.c.total_avail, 0) < SKU.low_stock_threshold
         )
     ).order_by(
-        (SKU.low_stock_threshold - coalesce(inv_subq.c.total_avail, 0)).desc()
-    ).all()
+        (SKU.low_stock_threshold - func.coalesce(inv_subq.c.total_avail, 0)).desc()
+    )
 
+    low_stock_rows = low_stock_query.all()
     low_stock_count = len(low_stock_rows)
 
     # Expiring
@@ -109,14 +108,14 @@ def dashboard(db: Session = Depends(get_db), current_user=Depends(get_current_us
     ).order_by(Inventory.expiry_date.asc()).limit(5).all()
 
     low_stock_data = []
-    for r in low_stock_rows:
-        sku = db.query(SKU).filter(SKU.id == r.sku_id).first()
-        suggested_qty = r.low_stock_threshold - int(r.total_avail)
+    for sku_obj, total_avail in low_stock_rows:
+        total_avail_int = int(total_avail) if total_avail is not None else 0
+        suggested_qty = sku_obj.low_stock_threshold - total_avail_int
         low_stock_data.append({
-            "sku_id": r.sku_id,
-            "sku": sku,
-            "total_available": int(r.total_avail),
-            "threshold": r.low_stock_threshold,
+            "sku_id": sku_obj.id,
+            "sku": sku_obj,
+            "total_available": total_avail_int,
+            "threshold": sku_obj.low_stock_threshold,
             "suggested_qty": suggested_qty if suggested_qty > 0 else 1,
         })
 
